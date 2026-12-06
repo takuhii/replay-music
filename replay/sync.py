@@ -74,8 +74,9 @@ def run_sync(full=False, rebuild=False):
         raise plexapi.PlexError("No data source is configured.")
     at("analyse", 0, "Analysing your listening")
     summary["ingest"] = ingest.ingest(rebuild=rebuild)
-    # A change in who plays are credited to (the track-artist setting) affects every year, not just new plays.
-    everything = rebuild or summary["ingest"]["attribution_changed"]
+    # Who plays are credited to (the credit setting), or the names and details of played music, changing affects
+    # every year's recap, not just years with new plays.
+    everything = rebuild or summary["ingest"]["attribution_changed"] or summary["ingest"]["metadata_changed"]
     years = None if everything else set(summary["ingest"]["years_touched"])
     if everything or years:
         at("recaps", 0, "Building your recaps")

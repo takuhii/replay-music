@@ -12,6 +12,7 @@ Key points (all verified against the real Plex database):
   * Ingestion is incremental: plays already stored (keyed by Plex view id) are
     never re-resolved or duplicated.
 """
+import hashlib
 import logging
 import math
 import re
@@ -363,6 +364,18 @@ def _derive(db, credit_mode="album"):
     return len(updates)
 
 
+def _display_fingerprint(db):
+    """A short hash of everything a recap shows about the music you have played (names, titles, years, genres)."""
+    h = hashlib.sha1()
+    for row in db.execute(
+            "SELECT t.key, t.title, t.year, t.genre, t.deleted, ta.name, ta.genres, al.title, al.year, al.genres, aa.name"
+            " FROM tracks t LEFT JOIN artists ta ON ta.key=t.artist_key LEFT JOIN albums al ON al.key=t.album_key"
+            " LEFT JOIN artists aa ON aa.key=al.artist_key"
+            " WHERE t.key IN (SELECT DISTINCT track_key FROM events) ORDER BY t.key"):
+        h.update(repr(tuple(row)).encode())
+    return h.hexdigest()
+
+
 def ingest(rebuild=False):
     """Run an incremental ingest. Returns a summary dict (including years touched)."""
     if not config.EXTRACT_DB.exists():
@@ -440,6 +453,12 @@ def ingest(rebuild=False):
                 new_rows,
             )
             derived = _derive(db, credit_mode)
+            # Saved recaps hold names, titles and genres as they were when built. If any of those changed for music
+            # you have played (say a wrong artist was corrected in Plex), every recap needs rebuilding, even
+            # though no new plays arrived.
+            fingerprint = _display_fingerprint(db)
+            metadata_changed = store.get_meta(db, "display_fingerprint") != fingerprint
+            store.set_meta(db, "display_fingerprint", fingerprint)
             store.set_meta(db, "last_ingest", int(time.time()))
             store.set_meta(db, "extract_taken_at", ex.execute("SELECT value FROM meta WHERE key='extracted_at'").fetchone()[0])
             total = db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
@@ -457,6 +476,7 @@ def ingest(rebuild=False):
         "history_only": stats["unmatched"],
         "years_touched": sorted(touched_years),
         "attribution_changed": attribution_changed,
+        "metadata_changed": metadata_changed,
         "seconds": round(time.time() - t0, 1),
     }
     log.info("Ingest complete: %s", summary)
