@@ -20,6 +20,13 @@ def _read():
         return {}
 
 
+def _saved_credit_mode(s):
+    mode = s.get("credit_mode")
+    if mode in config.CREDIT_MODES:
+        return mode
+    return "track" if s.get("credit_track_artists") else "album"  # the earlier on/off form of this setting
+
+
 def load():
     """Effective settings. Environment variables override the saved file."""
     s = _read()
@@ -34,6 +41,7 @@ def load():
         "machine_id": s.get("machine_id", ""),
         "access_mode": s.get("access_mode") or ("signin" if s.get("require_signin") else "auto"),
         "owner_verified": bool(s.get("owner_verified", False)),
+        "credit_mode": config.CREDIT_MODE or _saved_credit_mode(s),
     }
     if not out["source"]:
         if out["plex_url"] and out["plex_token"]:
@@ -82,6 +90,8 @@ def public():
         "plex_url": s["plex_url"],
         "has_token": bool(s["plex_token"]),
         "insecure_tls": s["insecure_tls"],
+        "credit_mode": s["credit_mode"],
+        "credit_locked_by_env": config.CREDIT_MODE is not None,
         "account_id": s["account_id"],
         "from_environment": bool(config.PLEX_URL and config.PLEX_TOKEN),
         "signin_available": s["source"] == "api",

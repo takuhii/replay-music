@@ -59,5 +59,24 @@ LONGFORM_MINUTES = _int("LONGFORM_MINUTES", 20)
 SESSION_GAP_MINUTES = _int("SESSION_GAP_MINUTES", 30)
 # Minimum distinct tracks played from an album before it counts as "explored".
 MIN_TRACKS_FOR_ALBUM = _int("MIN_TRACKS_FOR_ALBUM", 3)
+CREDIT_MODES = ("album", "track", "auto")
+
+
+def _credit_mode():
+    """album | track | auto, from REPLAY_CREDIT_TRACK_ARTISTS (false | true | auto). None = use the Settings screen."""
+    v = (os.environ.get("REPLAY_CREDIT_TRACK_ARTISTS") or "").strip().lower()
+    if not v:
+        return None
+    if v == "auto":
+        return "auto"
+    return "track" if v in ("1", "true", "yes", "on", "track") else "album"
+
+
+# Who plays on compilations and DJ mixes are credited to: the album's artist, each track's own artist, or
+# automatic (a mix listened to through counts for the album's artist, picked tracks for their own artists).
+CREDIT_MODE = _credit_mode()
+# Automatic mode: a run of plays from one album counts as "listened through" when it covers at least this share
+# of the album's tracks (and, for long albums, at least 5 of them).
+LISTEN_THROUGH_SHARE = 0.6
 # Extra names (comma separated, lower case) treated as "Various Artists" compilation placeholders.
 EXTRA_VARIOUS = {x.strip().lower() for x in os.environ.get("REPLAY_VARIOUS_ALIASES", "").split(",") if x.strip()}

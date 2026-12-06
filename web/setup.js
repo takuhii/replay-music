@@ -196,6 +196,11 @@
       ["signin", "Always require sign-in", "Everyone, even on a single-user server, signs in first."],
     ];
     const cur = MODES.find((m) => m[0] === me.mode) || MODES[0];
+    const CREDIT = [
+      ["album", "The album's artist", "Plays count towards the artist an album is filed under, so a DJ mix counts for the DJ. Albums by \"Various Artists\" already use each track's artist."],
+      ["track", "Each track's artist", "A DJ mix or compilation counts towards the artists who made each song, not whoever put it together. Tracks with no artist of their own stay with the album's artist."],
+      ["auto", "Automatic", "Listen to a mix or compilation all the way through and it counts for whoever put it together. Pick out a few tracks and they count for the artists who made them."],
+    ];
     let invites = [], accounts = [];
     try { invites = (await ctx.api("/api/auth/invites")).invites; accounts = (await ctx.api("/api/years")).accounts; } catch { /* not allowed */ }
     root.innerHTML = shell(`<h1 class="big" style="margin-top:1.6rem">Settings</h1>
@@ -211,6 +216,11 @@
       <div class="acct" id="modes" role="group" aria-label="Who can see recaps">${MODES.map((m) => `<button data-mode="${m[0]}" class="${m[0] === me.mode ? "on" : ""}" ${me.locked_by_env || (m[0] === "signin" && !me.can_enable) ? "disabled" : ""}>${m[1]}</button>`).join("")}</div>
       <p class="sm" style="margin-top:8px">${esc(cur[2])}${me.locked_by_env ? " (Set by an environment variable.)" : ""}${!me.can_enable ? " Sign-in needs this app connected to your Plex server." : ""}</p>
       ${me.claim_needed ? `<p class="sm" style="margin-top:8px"><b>Almost there:</b> sign in as the server owner once to switch automatic mode on.</p><button class="btn" id="claim" style="margin-top:8px">Sign in as owner</button>` : ""}
+
+      <p class="kicker" style="margin-top:1.6rem">Credit plays on compilations and mixes to</p>
+      <div class="acct" id="credit" role="group" aria-label="Credit plays on compilations and mixes to">
+        ${CREDIT.map(([v, label]) => `<button data-credit="${v}" class="${v === s.credit_mode ? "on" : ""}" ${s.credit_locked_by_env ? "disabled" : ""}>${label}</button>`).join("")}</div>
+      <p class="sm" style="margin-top:8px">${esc((CREDIT.find((c) => c[0] === s.credit_mode) || CREDIT[0])[2])}${s.credit_locked_by_env ? " (Set by an environment variable.)" : " Changing this rebuilds your recaps."}</p>
 
       ${accounts.length ? `<p class="kicker" style="margin-top:1.6rem">Personal links</p>
       <p class="sm">For people without a Plex login of their own, like Plex Home profiles. Each link opens one account's recap on that device. Revoke it any time.</p>
@@ -236,6 +246,12 @@
     root.querySelectorAll("#modes button").forEach((b) => (b.onclick = async () => {
       try { await ctx.api("/api/auth/settings", { method: "POST", body: JSON.stringify({ access_mode: b.dataset.mode }) }); again(); }
       catch (e) { if (/owner first/i.test(e.message)) ownerSignIn("First sign in as the Plex server owner. That proves you can still get in once sign-in is required."); else msg(e.message); }
+    }));
+    root.querySelectorAll("#credit button").forEach((b) => (b.onclick = async () => {
+      const want = b.dataset.credit;
+      if (want === s.credit_mode) return;
+      try { await ctx.api("/api/setup/credit", { method: "POST", body: JSON.stringify({ credit_mode: want }) }); progress(root, ctx); }
+      catch (e) { msg(e.message); }
     }));
     const cl = root.querySelector("#claim");
     if (cl) cl.onclick = () => ownerSignIn("Sign in as the Plex server owner to switch private recaps on.");

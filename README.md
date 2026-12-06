@@ -118,6 +118,7 @@ Everything works with defaults. Set these in `.env` (see `.env.example`) or unde
 | `LONGFORM_MINUTES` | `20` | Tracks at least this long count as mixes/sets and are kept out of track rankings. |
 | `SESSION_GAP_MINUTES` | `30` | Quiet time that starts a new listening session. |
 | `REPLAY_VARIOUS_ALIASES` | not set | Extra comma-separated names to treat as "Various Artists". |
+| `REPLAY_CREDIT_TRACK_ARTISTS` | not set | Who compilation and DJ-mix plays are credited to: `false` = the album's artist, `true` = each track's own artist, `auto` = the album's artist when you listen through, track artists when you pick tracks. Unset = use the Settings screen. |
 | `PUID` / `PGID` | `1000` | User/group that owns `./data`. |
 
 ## Privacy and security
@@ -138,7 +139,19 @@ Everything works with defaults. Set these in `.env` (see `.env.example`) or unde
 * **Duplicates** (the same track by the same account within 30 seconds) count once.
 * **Long mixes and DJ sets** (20+ minutes by default) count toward plays and time, get their own "Marathons" slide, and are kept out of Top tracks.
 * Plays of tracks that have since been removed from Plex are kept, with an **estimated** length.
-* Albums by "Various Artists" credit the **real track artist** from Plex metadata.
+* Albums by "Various Artists" credit the **real track artist** from Plex metadata. DJ mixes and other compilations
+  filed under the person who put them together (say, a DJ) are credited to that person by default. In
+  **Settings → Credit plays on compilations and mixes to** you can choose:
+  * *The album's artist* (default): a DJ mix counts for the DJ.
+  * *Each track's artist*: every track counts for the artist who made it.
+  * *Automatic*: a mix or compilation you listen to **through** counts for whoever put it together, while tracks you
+    **pick out** count for their own artists. A run of back-to-back plays from one album counts as a listen-through
+    when it covers at least 60% of the album's tracks (and at least 5, or the whole album if it is shorter). Plays
+    with another album in between, or more than an hour apart, start a new run. Only albums with three or more
+    different track artists are affected.
+
+  A track with several credited artists ("A; B" or "A feat. B") counts for the first. Tracks with no artist of
+  their own stay with the album's artist, and your recaps are rebuilt when you switch.
 * **Genres** come from Plex metadata only. Nothing is invented or fetched from elsewhere.
 * **"New" artists** means first played in that year within the history Plex has kept, and the app says so.
 * **Suggestions** (the "Next up" slide) use only your own library and top genres, and are labelled as suggestions, not statistics.

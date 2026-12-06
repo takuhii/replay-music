@@ -13,6 +13,7 @@ Key points (all verified against the real Plex database):
     never re-resolved or duplicated.
 """
 import logging
+import math
 import re
 import sqlite3
 import statistics
@@ -20,12 +21,16 @@ import time
 import unicodedata
 from collections import defaultdict
 
-from . import config, store
+from . import config, settings, store
 
 log = logging.getLogger("replay.ingest")
 
 LONGFORM_MS = config.LONGFORM_MINUTES * 60_000
 DUP_WINDOW_S = 30
+# Automatic credit mode (see _credit_listen_throughs): plays of one album further apart than this are separate runs.
+RUN_GAP_S = 3600
+# Bump when the automatic rule changes, so recaps built with the old rule are rebuilt on the next sync.
+LISTEN_RULES = 1
 # Placeholder "artists" used for compilations. Never ranked as an artist.
 VARIOUS = {
     "various artists", "various", "va", "v a", "unknown artist", "verschiedene interpreten",
@@ -50,8 +55,19 @@ def _clean_thumb(value):
     return value or None
 
 
-def _upsert_library(db, ex):
-    """Copy artist/album/track metadata from the extract into the app database."""
+def _primary_artist(credit):
+    """The first artist in a track credit: "A feat. B" and "A; B" both give "A"."""
+    first = re.split(r"\s+(?:feat\.?|ft\.?|featuring)\s+|\s*;\s*", credit.strip(), maxsplit=1, flags=re.I)[0]
+    return first.strip()
+
+
+def _upsert_library(db, ex, credit_all=False):
+    """Copy artist/album/track metadata from the extract into the app database.
+
+    Plays are credited to the album's artist, except on "Various Artists" albums, where the real track artist
+    (Plex's original_title) is used. With `credit_all`, the track artist is used on every album that has one,
+    so DJ mixes and compilations credit the artists who made the songs rather than whoever compiled them.
+    """
     rows = ex.execute(
         "SELECT id, type, parent_id, guid, title, idx, year, originally_available_at, tags_genre,"
         " hash, thumb, deleted_at, original_title FROM items"
@@ -97,9 +113,11 @@ def _upsert_library(db, ex):
     for (i, parent, title, idx, genre, year, deleted, _guid) in tracks.values():
         alb = albums.get(parent)
         artist_key = f"a{alb[1]}" if alb and alb[1] in artists else None
-        # Compilations ("Various Artists"): credit the real track artist from Plex's original_title.
-        if alb and alb[1] in artists and norm(artists[alb[1]][1]) in VARIOUS and originals.get(i):
-            real = re.split(r"\s+(?:feat\.?|ft\.?|featuring)\s+", originals[i].strip(), flags=re.I)[0].strip()
+        # Compilations ("Various Artists", or any album when credit_all is on): credit the real track artist
+        # from Plex's original_title.
+        if alb and alb[1] in artists and originals.get(i) \
+                and (credit_all or norm(artists[alb[1]][1]) in VARIOUS):
+            real = _primary_artist(originals[i])
             n = norm(real)
             if n and n not in VARIOUS:
                 if n in by_norm:
@@ -116,6 +134,10 @@ def _upsert_library(db, ex):
         " VALUES (?,?,?,?,?,?,?,?,?,?,'plex')",
         trk_rows,
     )
+    # Track artists created for an earlier setting that no track uses any more (e.g. credit_all switched off).
+    db.execute("DELETE FROM artists WHERE source='track-artist'"
+               " AND key NOT IN (SELECT artist_key FROM tracks WHERE artist_key IS NOT NULL)"
+               " AND key NOT IN (SELECT artist_key FROM events WHERE artist_key IS NOT NULL)")
     return artists, albums, tracks
 
 
@@ -211,7 +233,55 @@ def _ensure_history_entities(db, artist_t, album_t, title_t, resolver, cache):
     return tkey, bkey, akey
 
 
-def _derive(db):
+def _credit_listen_throughs(db):
+    """Automatic credit mode: a mix or compilation listened to through counts for its album artist.
+
+    Every track has just been credited to its own artist. For each album with several different track artists
+    (a DJ mix, a compilation), a person's plays are grouped into runs: consecutive plays of that album with
+    nothing else in between and no long gap. A run that covers most of the album is a listen-through, so its
+    plays go back to the album's artist. Anything less is picking tracks and stays with the track artists.
+    Albums filed under "Various Artists" are left alone, since that name is never credited.
+    """
+    names = {r[0]: r[1] for r in db.execute("SELECT key, name FROM artists")}
+    placeholder = {k for k, n in names.items() if norm(n) in VARIOUS}
+    album_artist = {r[0]: r[1] for r in db.execute("SELECT key, artist_key FROM albums")}
+    size = defaultdict(int)
+    makers = defaultdict(set)
+    for album, artist in db.execute(
+            "SELECT album_key, artist_key FROM tracks WHERE source='plex' AND deleted=0 AND album_key IS NOT NULL"):
+        size[album] += 1
+        if artist:
+            makers[album].add(artist)
+    mixes = {a for a, m in makers.items()
+             if len(m) >= 3 and album_artist.get(a) and album_artist[a] not in placeholder}
+    if not mixes:
+        return 0
+
+    updates = []
+    run = {"acct": None, "album": None, "last": 0, "tracks": set(), "views": []}
+
+    def flush():
+        a = run["album"]
+        if a in mixes:
+            need = max(min(5, size[a]), math.ceil(config.LISTEN_THROUGH_SHARE * size[a]))
+            if len(run["tracks"]) >= need:
+                updates.extend((album_artist[a], v) for v in run["views"])
+        run.update(tracks=set(), views=[])
+
+    for vid, acct, ts, tkey, album in db.execute(
+            "SELECT view_id, account_id, ts, track_key, album_key FROM events WHERE match!='unmatched'"
+            " ORDER BY account_id, ts, view_id"):
+        if run["views"] and (acct != run["acct"] or album != run["album"] or ts - run["last"] > RUN_GAP_S):
+            flush()
+        run.update(acct=acct, album=album, last=ts)
+        run["tracks"].add(tkey)
+        run["views"].append(vid)
+    flush()
+    db.executemany("UPDATE events SET artist_key=? WHERE view_id=?", updates)
+    return len(updates)
+
+
+def _derive(db, credit_mode="album"):
     """Recompute durations, listening time, gaps, flags and duplicates for every play.
 
     These depend on neighbouring plays and on current library metadata, so they
@@ -223,6 +293,8 @@ def _derive(db):
         " album_key=(SELECT album_key FROM tracks WHERE tracks.key=events.track_key)"
         " WHERE match!='unmatched' AND EXISTS (SELECT 1 FROM tracks WHERE tracks.key=events.track_key"
         " AND tracks.artist_key IS NOT NULL)")
+    if credit_mode == "auto":
+        _credit_listen_throughs(db)
     dur = {r[0]: r[1] for r in db.execute("SELECT key, duration_ms FROM tracks")}
     art = {r[0]: r[1] for r in db.execute("SELECT key, artist_key FROM tracks")}
 
@@ -313,7 +385,13 @@ def ingest(rebuild=False):
             prev_unmatched = {r[0] for r in db.execute("SELECT view_id FROM events WHERE match='unmatched'")}
             db.execute("DELETE FROM events WHERE match='unmatched'")
 
-            artists, albums, tracks = _upsert_library(db, ex)
+            credit_mode = settings.load()["credit_mode"]
+            # Automatic mode starts from each track's own artist and then hands listen-throughs back to the album.
+            artists, albums, tracks = _upsert_library(db, ex, credit_mode != "album")
+            # Who plays are credited to changed since the stored recaps were built: they all need rebuilding.
+            credit_token = f"auto-v{LISTEN_RULES}" if credit_mode == "auto" else credit_mode
+            attribution_changed = store.get_meta(db, "credit_mode", "album") != credit_token
+            store.set_meta(db, "credit_mode", credit_token)
             db.executemany("INSERT OR REPLACE INTO accounts VALUES (?,?)",
                            ex.execute("SELECT id, name FROM accounts").fetchall())
 
@@ -361,7 +439,7 @@ def ingest(rebuild=False):
                 "INSERT INTO events(view_id,account_id,ts,track_key,artist_key,album_key,match) VALUES (?,?,?,?,?,?,?)",
                 new_rows,
             )
-            derived = _derive(db)
+            derived = _derive(db, credit_mode)
             store.set_meta(db, "last_ingest", int(time.time()))
             store.set_meta(db, "extract_taken_at", ex.execute("SELECT value FROM meta WHERE key='extracted_at'").fetchone()[0])
             total = db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
@@ -378,6 +456,7 @@ def ingest(rebuild=False):
         "matched_by_name": stats["name"] + stats["name-noalbum"] + stats["name-album"],
         "history_only": stats["unmatched"],
         "years_touched": sorted(touched_years),
+        "attribution_changed": attribution_changed,
         "seconds": round(time.time() - t0, 1),
     }
     log.info("Ingest complete: %s", summary)

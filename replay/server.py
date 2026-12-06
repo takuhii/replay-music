@@ -236,6 +236,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/setup/save":
                 self._require_admin()
                 return self._setup_save(self._body())
+            if path == "/api/setup/credit":
+                self._require_admin()
+                return self._credit_setting(self._body())
             if path == "/api/setup/pin":
                 self._require_admin()
                 return self._pin_create("setup")
@@ -366,6 +369,18 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             raise ApiError(400, "Enter your Plex token, or sign in with Plex.")
         return plexapi.PlexServer(body.get("url", ""), token, settings.client_id(), bool(body.get("insecure")))
+
+    def _credit_setting(self, body):
+        """Switch between crediting the album artist and each track's own artist, then rebuild the recaps."""
+        if config.CREDIT_MODE is not None:
+            raise ApiError(400, "This is set by an environment variable (REPLAY_CREDIT_TRACK_ARTISTS).")
+        mode = body.get("credit_mode")
+        if mode not in config.CREDIT_MODES:
+            raise ApiError(400, "credit_mode must be album, track or auto")
+        settings.save(credit_mode=mode)
+        # The next sync notices the change and rebuilds every recap, even if one is already running.
+        started = sync.start()
+        self._json({"credit_mode": mode, "started": started})
 
     def _test_connection(self, body):
         server = self._server_from_body(body)
