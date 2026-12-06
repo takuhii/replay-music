@@ -86,7 +86,7 @@
 
   /* ---------------- slide builders ---------------- */
   // Each builder returns null when the data is missing, so no empty/misleading slide is ever shown.
-  // A slide: { id, section, theme, hold?, ms?, html, after? }
+  // A slide: { id, section, theme, hold?, ms?, html, after? }. hold = never moves on by itself (the finale only).
   function buildSlides(r) {
     const y = r.meta.year;
     const N = r.numbers;
@@ -189,7 +189,7 @@
     if (T.artists.length >= 6) {
       const max = T.artists[0].plays;
       add({
-        id: "top10", section: "Your top music", theme: "teal", hold: true, scroll: true,
+        id: "top10", section: "Your top music", theme: "teal", scroll: true,
         html: `<p class="kicker rise">Top 10 artists, by plays</p>
           <div class="scrollbox"><div class="list">${T.artists.map((a, i) => `
             <div class="row rise" style="--d:${0.1 + i * 0.07}s">
@@ -201,7 +201,7 @@
       const maxMs = T.artists_by_time[0].ms;
       const byPlaysRank = new Map(T.artists.map((a, i) => [a.key, i + 1]));
       add({
-        id: "top10-time", section: "Your top music", theme: "sun", hold: true, scroll: true,
+        id: "top10-time", section: "Your top music", theme: "sun", scroll: true,
         html: `<p class="kicker rise">Ranked by time instead</p>
           <h2 class="mid rise" style="--d:.1s">Who you actually <span class="hl">spent time</span> with.</h2>
           <div class="scrollbox"><div class="list">${T.artists_by_time.map((a, i) => {
@@ -216,7 +216,7 @@
     }
     if (T.tracks.length >= 5) {
       add({
-        id: "top-tracks", section: "Your top music", theme: "rose", hold: true, scroll: true,
+        id: "top-tracks", section: "Your top music", theme: "rose", scroll: true,
         html: `<p class="kicker rise">Your soundtrack of ${y}</p>
           <h2 class="mid rise" style="--d:.1s">Your top ${T.tracks.length} tracks</h2>
           <div class="scrollbox"><div class="list">${T.tracks.map((t, i) => `
@@ -228,7 +228,7 @@
     }
     if (T.albums.length >= 4) {
       add({
-        id: "top-albums", section: "Your top music", theme: "violet", hold: true, scroll: true,
+        id: "top-albums", section: "Your top music", theme: "violet", scroll: true,
         html: `<p class="kicker rise">Albums on repeat</p>
           <h2 class="mid rise" style="--d:.1s">Your top ${T.albums.length} albums</h2>
           <div class="scrollbox"><div class="list">${T.albums.map((a, i) => `
@@ -321,7 +321,7 @@
     const mt = H.monthly_top_artists;
     if (mt.filter(Boolean).length >= 3) {
       add({
-        id: "monthly", section: "Your listening habits", theme: "rose", hold: true, scroll: true,
+        id: "monthly", section: "Your listening habits", theme: "rose", scroll: true,
         html: `<p class="kicker rise">Month by month</p>
           <h2 class="mid rise" style="--d:.1s">Who you played most, and the track on repeat.</h2>
           <div class="scrollbox"><div class="list">${H.months.map((m, i) => {
@@ -348,7 +348,7 @@
     }
     if (L.repeat.length >= 2 || L.dominating.length >= 2) {
       add({
-        id: "repeat", section: "Artist loyalty", theme: "sun", hold: true, scroll: true,
+        id: "repeat", section: "Artist loyalty", theme: "sun", scroll: true,
         html: `<p class="kicker rise">On repeat</p>
           ${L.repeat.length >= 2 ? `<h2 class="mid rise" style="--d:.1s">Most replays per track</h2>
           <div class="list" style="margin-top:.8rem">${L.repeat.slice(0, 4).map((a, i) => `
@@ -364,7 +364,7 @@
     }
     if (L.attention.length >= 2 || L.binge.length >= 2) {
       add({
-        id: "spikes", section: "Artist loyalty", theme: "coral", hold: true, scroll: true,
+        id: "spikes", section: "Artist loyalty", theme: "coral", scroll: true,
         html: `<p class="kicker rise">Unusual attention</p>
           ${L.attention.length >= 2 ? `<h2 class="mid rise" style="--d:.1s">Artists that got more of you than ever</h2>
           <p class="sm rise" style="--d:.15s;margin-top:6px">Compared with your listening before ${y}.</p>
@@ -395,7 +395,7 @@
     }
     if (D && (D.new_album_count >= 3 || D.repeat_favourites.length >= 2 || D.comebacks.length >= 2)) {
       add({
-        id: "discover-more", section: "Discoveries", theme: "ocean", hold: true, scroll: true,
+        id: "discover-more", section: "Discoveries", theme: "ocean", scroll: true,
         html: `<p class="kicker rise">More discoveries</p>
           ${D.new_album_count >= 3 ? `<h2 class="mid rise" style="--d:.1s">${fmt(D.new_album_count)} albums explored for the first time</h2>
           <div class="list" style="margin-top:.8rem">${D.new_albums.slice(0, 3).map((a, i) => `
@@ -434,7 +434,7 @@
     const R = r.recommendations;
     if (R && (R.unplayed_artists.length >= 3 || R.unexplored_albums.length >= 3)) {
       add({
-        id: "next-up", section: "Next up", theme: "teal", hold: true, scroll: true,
+        id: "next-up", section: "Next up", theme: "teal", scroll: true,
         html: `<span class="badge rise">Suggestions, not statistics</span>
           <h2 class="mid rise" style="--d:.1s;margin-top:.8rem">Already in your library, waiting for you.</h2>
           ${R.unplayed_artists.length >= 3 ? `<p class="kicker rise" style="--d:.2s;margin-top:1.1rem">Artists you've barely touched</p>
@@ -539,6 +539,9 @@
     el.innerHTML = `<div class="bg"></div><div class="slide-body">${s.html}</div>`;
     stageEl.appendChild(el);
     runCounters(el);
+    state.dwell = dwellMs(s, el);
+    // Someone scrolling a list is reading it: start the countdown again each time they scroll.
+    el.addEventListener("scroll", () => { if (state.timer) state.t0 = performance.now(); }, true);
     const bi = s.extra ? barsEl.children.length : i; // extra slides sit "after" the story: every segment is full
     [...barsEl.children].forEach((b, n) => {
       const full = n < bi || (n === bi && s.hold); // held slides never auto-advance, so their segment is full
@@ -547,7 +550,16 @@
     });
     history.replaceState(null, "", `#${state.year}/${s.id}`);
     state.elapsed = 0;
-    if (!s.hold && !state.paused) startTimer(s.ms || DEFAULT_MS);
+    if (!s.hold && !state.paused) startTimer(state.dwell);
+  }
+
+  // How long a slide stays up before moving on. Slides set their own time (ms); list slides get more the more
+  // rows there are to read. Only the finale (hold) waits for you.
+  function dwellMs(s, el) {
+    if (s.ms) return s.ms;
+    if (!s.scroll) return DEFAULT_MS;
+    const rows = el.querySelectorAll(".row, .month-card, .tile").length;
+    return Math.min(18000, 7000 + rows * 900);
   }
 
   function runCounters(root) {
@@ -600,7 +612,7 @@
   function stopTimer() { if (state.timer) cancelAnimationFrame(state.timer); state.timer = null; }
   function resumeTimer() {
     const s = state.slides[state.idx];
-    if (s && !s.hold && !state.paused && !state.timer) startTimer(s.ms || DEFAULT_MS);
+    if (s && !s.hold && !state.paused && !state.timer) startTimer(state.dwell || s.ms || DEFAULT_MS);
   }
 
   /* ---------------- input ---------------- */
