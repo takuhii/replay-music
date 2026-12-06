@@ -70,6 +70,10 @@ def sync_extract(server, progress=None, full=False):
             raise PlexError("No music library was found on this Plex server.")
         accounts = server.accounts()
         db.executemany("INSERT OR REPLACE INTO accounts VALUES (?,?)", [(a["id"], a["name"]) for a in accounts])
+        # Each library is read in 1 + len(TYPES) sub-steps (play history, then artists, albums, tracks). Reporting the
+        # sub-step number lets the caller show one steady overall progress figure instead of one that resets each time.
+        steps = len(sections) * (1 + len(TYPES))
+        step = 0
 
         # ---- play history (incremental; a 2-day overlap makes late-arriving plays safe) ----
         since = None
@@ -80,6 +84,7 @@ def sync_extract(server, progress=None, full=False):
         n_views = 0
         for sec in sections:
             rows = []
+            progress(f"Reading play history ({sec['title']})", 0, 0, step=step, steps=steps)
             for it, total in server.history(sec["id"], since):
                 if it.get("type") != "track":
                     continue
@@ -92,10 +97,11 @@ def sync_extract(server, progress=None, full=False):
                              _int(it.get("viewedAt")), None, _int(it.get("deviceID")), 0,
                              _int(it.get("ratingKey"))))
                 if len(rows) % 500 == 0:
-                    progress(f"Reading play history ({sec['title']})", len(rows), total)
+                    progress(f"Reading play history ({sec['title']})", len(rows), total, step=step, steps=steps)
             db.executemany("INSERT OR REPLACE INTO views VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             db.commit()
             n_views += len(rows)
+            step += 1
         log.info("History: %d plays fetched (since=%s)", n_views, since)
 
         # ---- library metadata (full weekly; otherwise only items changed since last time) ----
@@ -110,6 +116,7 @@ def sync_extract(server, progress=None, full=False):
         for sec in sections:
             for typ, label in TYPES:
                 rows, durs = [], []
+                progress(f"Reading your {label} ({sec['title']})", 0, 0, step=step, steps=steps)
                 for it, total in server.library(sec["id"], typ, updated_since):
                     rid = _int(it.get("ratingKey"))
                     if rid is None:
@@ -124,11 +131,12 @@ def sync_extract(server, progress=None, full=False):
                     if typ == 10 and _int(it.get("duration")):
                         durs.append((rid, _int(it["duration"])))
                     if len(rows) % 200 == 0:
-                        progress(f"Reading your {label} ({sec['title']})", len(rows), total)
+                        progress(f"Reading your {label} ({sec['title']})", len(rows), total, step=step, steps=steps)
                 db.executemany("INSERT OR REPLACE INTO items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
                 db.executemany("INSERT OR REPLACE INTO durations VALUES (?,?)", durs)
                 db.commit()
                 n_items += len(rows)
+                step += 1
         if do_full:
             # Anything no longer in Plex is flagged (kept for history, ignored for suggestions).
             ids = [(started, r[0]) for r in db.execute("SELECT id FROM items WHERE deleted_at IS NULL")

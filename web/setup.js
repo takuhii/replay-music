@@ -10,17 +10,20 @@
   }
 
   /* ---------- sync progress ---------- */
+  let progressRun = 0; // only the newest progress screen keeps polling
   async function progress(root, ctx) {
+    const mine = ++progressRun;
+    let shown = 6; // the bar never moves backwards
     root.innerHTML = shell(`<h1 class="big" style="margin-top:2rem">Getting your music history…</h1>
       <p class="sub" id="ph">Starting</p>
-      <div class="bar" style="height:12px;margin-top:1.4rem"><i id="pb" style="width:6%;animation:none;transition:width .6s"></i></div>
+      <div class="bar" style="height:12px;margin-top:1.4rem"><i id="pb" style="width:6%;animation:none;transform:none;transition:width .6s"></i></div>
       <p class="sm" id="pc" style="margin-top:10px"></p>
       <p class="sm" style="margin-top:2rem">The first sync reads your whole Plex music history and library, so it can take a few minutes on a large library. You can leave this page open.</p>`);
     for (;;) {
       let st;
       try { st = await ctx.api("/api/sync"); } catch { await new Promise((r) => setTimeout(r, 2000)); continue; }
       const ph = root.querySelector("#ph");
-      if (!ph) return; // user navigated away
+      if (!ph || mine !== progressRun) return; // user navigated away, or a newer progress screen took over
       if (st.state === "error") {
         root.innerHTML = shell(`<h1 class="big" style="margin-top:2rem">Couldn't finish syncing</h1>
           <div class="msg">${esc(st.error)}</div>
@@ -33,8 +36,10 @@
       if (st.state === "idle" && (st.summary || st.phase === "Done")) { ctx.onDone(); return; }
       if (st.state === "idle" && !st.started_at) { ctx.onDone(); return; }
       ph.textContent = st.phase || "Working";
-      const pct = st.total ? Math.max(6, Math.min(98, (st.done / st.total) * 100)) : 10;
-      root.querySelector("#pb").style.width = pct + "%";
+      // The server reports one overall percentage for the whole sync; older servers only gave a per-phase count.
+      const pct = typeof st.percent === "number" ? st.percent : st.total ? (st.done / st.total) * 100 : 10;
+      shown = Math.max(shown, Math.min(99, pct));
+      root.querySelector("#pb").style.width = shown + "%";
       root.querySelector("#pc").textContent = st.total ? `${st.done.toLocaleString("en-GB")} of ${st.total.toLocaleString("en-GB")}` : "";
       await new Promise((r) => setTimeout(r, 1200));
     }
