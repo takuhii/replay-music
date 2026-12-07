@@ -61,10 +61,12 @@ Images are published for `amd64`, `arm64` (Raspberry Pi 4/5) and `armv7`. Update
 You can also skip the setup screen by setting `PLEX_URL` and `PLEX_TOKEN` in `docker-compose.yml`.
 
 ## Using it
-* **Navigate:** tap right/left, swipe, or use the arrow keys. Press and hold to pause.
-* **Menu (top left):** jump to a section, replay, switch year, see how the numbers were made.
+* **Navigate:** tap right/left, swipe, or use the arrow keys. The recap plays on its own: each slide moves on after a few seconds, and longer lists stay up for longer. Scrolling a list gives you more time. Press and hold (or press Space) to pause. The last slide waits for you.
+* **Menu (top left):** jump to a section, replay, switch year, share, see how the numbers were made, and switch **Effects** between full and lite.
+* **Share your year:** on the last slide (or from the menu), **Share my year** makes a one-page image of your top artists, top tracks and totals, sized for phone stories. Where your browser supports it (most phones) it opens the share sheet; otherwise it saves a PNG. It is drawn in your browser, shows no account name or server address, and nothing is sent anywhere until you post it yourself.
+* **Smoother animations:** if the recap stutters on an older computer, RePlay notices and switches to lite effects by itself. You can also choose **Effects: lite** in the menu, or open the page with `?lite=1` (and `?lite=0` to go back).
 * **Accounts:** if several Plex accounts have listening history, switch between them on the home screen.
-* **Years:** the current year is a "year to date" recap, clearly marked. Completed years are kept as they were generated. Re-sync from **Settings** any time.
+* **Years:** the current year is a "year to date" recap, clearly marked. Recaps are rebuilt automatically when new plays arrive, when the names or details of music you have played change in Plex (for example a corrected artist), and when you change the credit setting below. You can also re-sync from **Settings** any time.
 * **Next year:** nothing to do. A new year appears on its own once it has plays.
 
 ## Everyone signs in with their own Plex account
@@ -128,7 +130,7 @@ Everything works with defaults. Set these in `.env` (see `.env.example`) or unde
 * Your Plex token is stored in `data/settings.json` (permissions `600`) and is never sent to the browser. Sign-in uses the official Plex sign-in page, so the app never sees your Plex password.
 * Network requests: your Plex server (to read history, library and artwork) and, only while you use "Sign in with Plex", plex.tv. Nothing else. No analytics, no external fonts, scripts or CDNs.
 * The container runs as a non-root user with a read-only filesystem and no extra capabilities.
-* "Hide account names" is useful before sharing screenshots.
+* "Hide account names" is useful before sharing screenshots. The **Share my year** image is created in your browser and never includes your account name, Plex username or server address.
 * **Strongly recommended:** set `REPLAY_ADMIN_PASSWORD` if anyone else uses your network. Until the owner has signed in once or a password is set, the first person to open the page could change the Plex connection.
 * The app speaks plain HTTP. If you want HTTPS (for example for remote access over a VPN), put it behind a reverse proxy that terminates TLS and sets `X-Forwarded-For` and `X-Forwarded-Proto`. Settings changes through a proxy always require the owner's Plex sign-in or `REPLAY_ADMIN_PASSWORD`, and session cookies are marked `Secure` automatically.
 * Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
@@ -169,9 +171,18 @@ Each recap ends with a "Behind the numbers" slide showing these counts for that 
 | Plays missing | Plex only keeps history from when it started recording. Try **Settings → Full re-sync**. |
 | Wrong times of day | Set `TZ` and restart, then **Full re-sync**. |
 | Letter tiles instead of artwork | Plex has no artwork for that item, or the server was unreachable. It retries. |
+| A recap shows an old or wrong name | Correct it in Plex. The next sync (hourly, or **Settings → Sync now**) notices and rebuilds your recaps. |
+| A DJ mix or compilation is credited to the wrong artist | Pick a different option under **Settings → Credit plays on compilations and mixes to**. See [How the numbers are calculated](#how-the-numbers-are-calculated). |
+| Animations are choppy | Menu → **Effects: lite**, or add `?lite=1` to the address. |
 | Can't open from my phone | Same Wi-Fi/LAN? `REPLAY_BIND` not `127.0.0.1`? Check `docker compose ps`. |
 
 Logs: `docker compose logs -f replay`. Status: `http://<host>:8765/api/status`.
+
+To see how plays were matched and who they were credited to, there are two read-only scripts in `scripts/`. They change nothing. Copy one next to your `docker-compose.yml` and run it from there:
+```bash
+docker compose exec -T replay python - < audit-artists.py              # plays still sitting under "Various Artists"
+docker compose exec -T replay python - "Song title" < audit-track.py   # how one song's plays were matched and credited
+```
 
 Command line (inside the container):
 ```bash
